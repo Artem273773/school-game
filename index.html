@@ -1,133 +1,131 @@
-import asyncio
-import json
-import sqlite3
-from aiogram import Bot, Dispatcher, F
-from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
-from aiogram.filters import CommandStart
-
-TOKEN = "ВСТАВЬ_СЮДА_ТОКЕН_ОТ_BOTFATHER"
-GAME_URL = "https://ТВОЙ_ЛОГИН.github.io/school-game/index.html"
-
-bot = Bot(token=TOKEN)
-dp = Dispatcher()
-
-# База данных для хранения монет и купленных талончиков
-conn = sqlite3.connect("game.db")
-cursor = conn.cursor()
-cursor.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, coins INTEGER DEFAULT 0, items TEXT DEFAULT '')")
-conn.commit()
-
-def get_user(user_id):
-    cursor.execute("SELECT coins, items FROM users WHERE user_id = ?", (user_id,))
-    row = cursor.fetchone()
-    if not row:
-        cursor.execute("INSERT INTO users (user_id, coins, items) VALUES (?, 0, '')", (user_id,))
-        conn.commit()
-        return 0, ""
-    return row
-
-# Нижняя клавиатура в чате
-main_kb = ReplyKeyboardMarkup(
-    keyboard=[
-        [KeyboardButton(text="🎮 Играть", web_app=WebAppInfo(url=GAME_URL))],
-        [KeyboardButton(text="🛒 Магазин"), KeyboardButton(text="🎟 Мои талончики")]
-    ],
-    resize_keyboard=True
-)
-
-@dp.message(CommandStart())
-async def start(message: Message):
-    get_user(message.from_user.id)
-    await message.answer(
-        "👋 Привет! Пройди 5 локаций школы, собери монеты и обменяй их на реальные талончики в магазине!\n\n"
-        "Жми **«🎮 Играть»** внизу экрана 👇",
-        reply_markup=main_kb,
-        parse_mode="Markdown"
-    )
-
-# Получение монет после завершения игры
-@dp.message(F.web_app_data)
-async def handle_webapp_data(message: Message):
-    data = json.loads(message.web_app_data.data)
-    earned_coins = data.get("coins", 0)
-    user_id = message.from_user.id
-    
-    current_coins, items = get_user(user_id)
-    new_balance = current_coins + earned_coins
-    
-    cursor.execute("UPDATE users SET coins = ? WHERE user_id = ?", (new_balance, user_id))
-    conn.commit()
-    
-    await message.answer(
-        f"🏁 Забег окончен!\n"
-        f"Собрано за игру: **+{earned_coins} 🪙**\n"
-        f"Твой баланс: **{new_balance} 🪙**",
-        parse_mode="Markdown"
-    )
-
-# Просмотр купленных талончиков и баланса
-@dp.message(F.text == "🎟 Мои талончики")
-async def show_balance(message: Message):
-    coins, items = get_user(message.from_user.id)
-    owned = items if items else "пока ничего не куплено"
-    await message.answer(
-        f"💰 Твой баланс: **{coins} 🪙**\n"
-        f"🎟 Твои талончики:\n{owned}",
-        parse_mode="Markdown"
-    )
-
-# Открытие магазина с 3 вариантами
-@dp.message(F.text == "🛒 Магазин")
-async def open_shop(message: Message):
-    coins, _ = get_user(message.from_user.id)
-    shop_kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🏷 Талончик на наклейку — 50 🪙", callback_data="buy_sticker_50")],
-        [InlineKeyboardButton(text="📝 Талончик на 2 шпаргалки — 100 🪙", callback_data="buy_cheats_100")],
-        [InlineKeyboardButton(text="🎁 Талончик на 2 любые покупки бесплатно — 200 🪙", callback_data="buy_freebies_200")]
-    ])
-    await message.answer(
-        f"🛒 **Школьный магазин**\n"
-        f"У тебя сейчас: **{coins} 🪙**\n\n"
-        f"Выбери, на что потратить монетки:",
-        reply_markup=shop_kb,
-        parse_mode="Markdown"
-    )
-
-# Обработка покупки
-@dp.callback_query(F.data.startswith("buy_"))
-async def buy_item(call: CallbackQuery):
-    _, item_code, price_str = call.data.split("_")
-    price = int(price_str)
-    
-    names = {
-        "sticker": "🏷 Талончик на наклейку",
-        "cheats": "📝 Талончик на 2 шпаргалки",
-        "freebies": "🎁 Талончик на 2 любые покупки бесплатно"
-    }
-    item_name = names[item_code]
-    
-    coins, items = get_user(call.from_user.id)
-    if coins < price:
-        await call.answer(f"❌ Не хватает монет! Нужно {price} 🪙, а у тебя {coins} 🪙.", show_alert=True)
-        return
-        
-    new_coins = coins - price
-    new_items = f"{items}\n• {item_name}".strip()
-    
-    cursor.execute("UPDATE users SET coins = ?, items = ? WHERE user_id = ?", (new_coins, new_items, call.from_user.id))
-    conn.commit()
-    
-    await call.message.edit_text(
-        f"✅ **Покупка совершена!**\n\n"
-        f"Выдано: **{item_name}**\n"
-        f"Игрок: @{call.from_user.username or call.from_user.first_name}\n"
-        f"Остаток на балансе: **{new_coins} 🪙**\n\n"
-        f"_(Покажи это сообщение, чтобы активировать талончик)_",
-        parse_mode="Markdown"
-    )
-
-async def main():
-    await dp.start_polling(bot)
-
-if __name__ == "__main__":
-    asyncio.run(main())
+ <!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Школьный Побег</title>
+<script src="https://telegram.org"></script>
+<style>
+body{margin:0;overflow:hidden;background:#1e1e2e;font-family:sans-serif;color:#fff;touch-action:none}
+canvas{display:block;background:#2b2b3c}
+#hud{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;font-size:16px;font-weight:bold;text-shadow:1px 1px 2px #000;pointer-events:none}
+#controls{position:absolute;bottom:20px;left:15px;right:15px;display:flex;justify-content:space-between;pointer-events:none}
+.btn{width:65px;height:65px;background:rgba(255,255,255,.2);border:2px solid rgba(255,255,255,.5);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:24px;user-select:none;pointer-events:auto}
+.btn:active{background:rgba(255,255,255,.5)}
+#cutscene{display:none;position:absolute;inset:0;background:rgba(0,0,0,.92);flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;z-index:10}
+#cutscene h2{font-size:24px;margin-bottom:10px;color:#ffd700}
+#cutscene p{font-size:17px;max-width:380px;line-height:1.5}
+#cutscene button{margin-top:20px;padding:14px 28px;font-size:18px;background:#2ed573;border:none;border-radius:10px;color:#000;font-weight:bold}
+</style>
+</head>
+<body>
+<div id="hud"><span id="locName">1. Кабинет</span><span>🪙 <span id="coins">0</span> / 100</span></div>
+<canvas id="game"></canvas>
+<div id="controls">
+<div style="display:flex;gap:12px"><div class="btn" id="btnLeft">⬅️</div><div class="btn" id="btnRight">➡️</div></div>
+<div style="display:flex;gap:12px"><div class="btn" id="btnDown" style="display:none">⬇️</div><div class="btn" id="btnUp">⬆️</div></div>
+</div>
+<div id="cutscene">
+<div id="cutEmoji" style="font-size:64px;margin-bottom:15px">🍽️</div>
+<h2 id="cutTitle">Кат-сцена</h2>
+<p id="cutText">Текст</p>
+<button id="cutBtn" onclick="nextAfterCutscene()">Дальше</button>
+</div>
+<script>
+const tg=window.Telegram.WebApp;tg.expand();
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+canvas.width=window.innerWidth;canvas.height=window.innerHeight;
+let level=1,coins=0,isPaused=false,gameFinished=false;
+const keys={left:false,right:false,up:false,down:false};
+function bindBtn(id,k){const e=document.getElementById(id);e.addEventListener('touchstart',v=>{v.preventDefault();keys[k]=true});e.addEventListener('touchend',v=>{v.preventDefault();keys[k]=false});e.addEventListener('mousedown',()=>keys[k]=true);e.addEventListener('mouseup',()=>keys[k]=false)}
+bindBtn('btnLeft','left');bindBtn('btnRight','right');bindBtn('btnUp','up');bindBtn('btnDown','down');
+const player={x:50,y:0,w:32,h:32,vx:0,vy:0,grounded:false,emoji:'🏃'};
+let platforms=[],enemies=[],coinList=[],goal={},undertaleTimer=0,bullets=[];
+function initLevel(lvl){
+level=lvl;platforms=[];enemies=[];coinList=[];bullets=[];
+document.getElementById('btnDown').style.display=(lvl===5)?'flex':'none';
+const W=canvas.width,H=canvas.height;
+if(lvl===1||lvl===4){
+document.getElementById('locName').innerText=lvl===1?'1. Кабинет (лезь наверх!)':'4. Кабинет русского';
+player.x=W/2;player.y=H-80;player.vx=0;player.vy=0;
+platforms.push({x:0,y:H-40,w:W,h:40});
+let stepY=H-130;
+for(let i=0;i<6;i++){
+let px=(i%2===0)?W*0.12:W*0.48;
+platforms.push({x:px,y:stepY,w:W*0.4,h:15});
+if(i%2===1)enemies.push({x:px+10,y:stepY-35,w:32,h:32,vx:2,minX:px,maxX:px+W*0.4-32,emoji:'👩‍🏫'});
+stepY-=90;
+}
+goal={x:W/2-25,y:stepY+30,w:50,h:40,emoji:'🚪'};
+for(let i=0;i<20;i++)coinList.push({x:Math.random()*(W-40)+20,y:H-90-(i*((H-160)/20)),collected:false});
+}else if(lvl===2||lvl===3){
+document.getElementById('locName').innerText=lvl===2?'2. Коридор (беги вправо!)':'3. Столовая (к раздаче!)';
+player.x=40;player.y=H-100;player.vx=0;player.vy=0;
+const len=2200;platforms.push({x:0,y:H-60,w:len,h:60});
+for(let i=350;i<len-200;i+=280)enemies.push({x:i,y:H-95,w:32,h:32,vx:-3,minX:0,maxX:len,emoji:lvl===2?'🎒':'🧑‍🍳'});
+for(let i=0;i<20;i++)coinList.push({x:150+i*95,y:H-110-(i%3)*40,collected:false});
+goal={x:len-120,y:H-120,w:50,h:60,emoji:lvl===2?'🚪':'🍲'};
+}else if(lvl===5){
+document.getElementById('locName').innerText='5. Кабинет завуча (15 сек!)';
+const s=Math.min(W-60,250),bx=(W-s)/2,by=(H-s)/2-20;
+goal={x:bx,y:by,w:s,h:s};player.x=W/2-12;player.y=by+s/2-12;player.emoji='❤️';undertaleTimer=900;
+for(let i=0;i<20;i++)coinList.push({x:bx+15+Math.random()*(s-35),y:by+15+Math.random()*(s-35),collected:false});
+}}
+function showCutscene(em,ti,tx,end=false){
+isPaused=true;document.getElementById('cutEmoji').innerText=em;document.getElementById('cutTitle').innerText=ti;
+document.getElementById('cutText').innerText=tx;document.getElementById('cutBtn').innerText=end?'Забрать монеты в бота':'Дальше';
+document.getElementById('cutscene').style.display='flex';gameFinished=end;
+}
+function nextAfterCutscene(){
+document.getElementById('cutscene').style.display='none';isPaused=false;
+if(gameFinished){tg.sendData(JSON.stringify({action:'game_over',coins:coins,win:true}));tg.close()}else initLevel(level+1);
+}
+function gameOver(){isPaused=true;showCutscene('💀','Тебя поймали!',`Ты собрал ${coins} монет. Они отправятся в бота.`,true)}
+function update(){
+if(isPaused)return;
+if(level<=4){
+player.vx=keys.left?-5:(keys.right?5:0);
+if(keys.up&&player.grounded){player.vy=-13;player.grounded=false}
+player.vy+=0.6;player.x+=player.vx;player.y+=player.vy;player.grounded=false;
+platforms.forEach(p=>{if(player.x<p.x+p.w&&player.x+player.w>p.x&&player.y+player.h>p.y&&player.y+player.h-player.vy<=p.y+10){player.y=p.y-player.h;player.vy=0;player.grounded=true}});
+enemies.forEach((e,idx)=>{
+e.x+=e.vx;
+if((level===1||level===4)&&(e.x<=e.minX||e.x>=e.maxX))e.vx*=-1;
+if(player.x<e.x+e.w&&player.x+player.w>e.x&&player.y<e.y+e.h&&player.y+player.h>e.y){
+if(player.vy>0&&player.y+player.h-player.vy<=e.y+15){enemies.splice(idx,1);player.vy=-10}else gameOver();
+}});
+if(player.x<goal.x+goal.w&&player.x+player.w>goal.x&&player.y<goal.y+goal.h&&player.y+player.h>goal.y){
+if(level===1)initLevel(2);else if(level===2)initLevel(3);
+else if(level===3)showCutscene('🥔🥩','Обед в столовой!','Ты добежал до раздачи и с кайфом ешь толчёнку с котлеткой!');
+else if(level===4)showCutscene('😱','Спалили!','Учительница русского заметила тебя и ведёт в кабинет завуча...');
+}}else if(level===5){
+const sp=4;
+if(keys.left&&player.x>goal.x)player.x-=sp;if(keys.right&&player.x+24<goal.x+goal.w)player.x+=sp;
+if(keys.up&&player.y>goal.y)player.y-=sp;if(keys.down&&player.y+24<goal.y+goal.h)player.y+=sp;
+undertaleTimer--;
+if(undertaleTimer%25===0)bullets.push({x:goal.x+Math.random()*(goal.w-20),y:goal.y-20,vy:3.5,emoji:Math.random()>0.5?'2️⃣':'📏'});
+bullets.forEach(b=>{b.y+=b.vy;if(player.x<b.x+18&&player.x+18>b.x&&player.y<b.y+18&&player.y+18>b.y)gameOver()});
+if(undertaleTimer<=0)showCutscene('🏫➡️🏠','Победа!','Ты выдержал нотации завуча, выбежал из школы и идёшь домой!',true);
+}
+coinList.forEach(c=>{if(!c.collected&&player.x<c.x+20&&player.x+player.w>c.x&&player.y<c.y+20&&player.y+player.h>c.y){c.collected=true;coins++;document.getElementById('coins').innerText=coins}});
+}
+function draw(){
+ctx.clearRect(0,0,canvas.width,canvas.height);ctx.save();
+if(level===2||level===3){let camX=Math.max(0,player.x-canvas.width/3);ctx.translate(-camX,0)}
+if(level<=4){
+ctx.fillStyle='#4b6584';platforms.forEach(p=>ctx.fillRect(p.x,p.y,p.w,p.h));
+ctx.font='32px Arial';ctx.fillText(goal.emoji,goal.x,goal.y+32);
+enemies.forEach(e=>ctx.fillText(e.emoji,e.x,e.y+28));
+}else{
+ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.strokeRect(goal.x,goal.y,goal.w,goal.h);
+ctx.font='22px Arial';bullets.forEach(b=>ctx.fillText(b.emoji,b.x,b.y+20));
+}
+ctx.font='20px Arial';coinList.forEach(c=>{if(!c.collected)ctx.fillText('🪙',c.x,c.y+18)});
+ctx.font=level===5?'22px Arial':'30px Arial';ctx.fillText(player.emoji,player.x,player.y+26);
+ctx.restore();
+}
+function loop(){update();draw();requestAnimationFrame(loop)}
+initLevel(1);loop();
+</script>
+</body>
+</html>
