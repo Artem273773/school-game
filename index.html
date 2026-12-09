@@ -1,0 +1,133 @@
+import asyncio
+import json
+import sqlite3
+from aiogram import Bot, Dispatcher, F
+from aiogram.types import Message, CallbackQuery, ReplyKeyboardMarkup, KeyboardButton, WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.filters import CommandStart
+
+TOKEN = "ВСТАВЬ_СЮДА_ТОКЕН_ОТ_BOTFATHER"
+GAME_URL = "https://ТВОЙ_ЛОГИН.github.io/school-game/index.html"
+
+bot = Bot(token=TOKEN)
+dp = Dispatcher()
+
+# База данных для хранения монет и купленных талончиков
+conn = sqlite3.connect("game.db")
+cursor = conn.cursor()
+cursor.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, coins INTEGER DEFAULT 0, items TEXT DEFAULT '')")
+conn.commit()
+
+def get_user(user_id):
+    cursor.execute("SELECT coins, items FROM users WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    if not row:
+        cursor.execute("INSERT INTO users (user_id, coins, items) VALUES (?, 0, '')", (user_id,))
+        conn.commit()
+        return 0, ""
+    return row
+
+# Нижняя клавиатура в чате
+main_kb = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="🎮 Играть", web_app=WebAppInfo(url=GAME_URL))],
+        [KeyboardButton(text="🛒 Магазин"), KeyboardButton(text="🎟 Мои талончики")]
+    ],
+    resize_keyboard=True
+)
+
+@dp.message(CommandStart())
+async def start(message: Message):
+    get_user(message.from_user.id)
+    await message.answer(
+        "👋 Привет! Пройди 5 локаций школы, собери монеты и обменяй их на реальные талончики в магазине!\n\n"
+        "Жми **«🎮 Играть»** внизу экрана 👇",
+        reply_markup=main_kb,
+        parse_mode="Markdown"
+    )
+
+# Получение монет после завершения игры
+@dp.message(F.web_app_data)
+async def handle_webapp_data(message: Message):
+    data = json.loads(message.web_app_data.data)
+    earned_coins = data.get("coins", 0)
+    user_id = message.from_user.id
+    
+    current_coins, items = get_user(user_id)
+    new_balance = current_coins + earned_coins
+    
+    cursor.execute("UPDATE users SET coins = ? WHERE user_id = ?", (new_balance, user_id))
+    conn.commit()
+    
+    await message.answer(
+        f"🏁 Забег окончен!\n"
+        f"Собрано за игру: **+{earned_coins} 🪙**\n"
+        f"Твой баланс: **{new_balance} 🪙**",
+        parse_mode="Markdown"
+    )
+
+# Просмотр купленных талончиков и баланса
+@dp.message(F.text == "🎟 Мои талончики")
+async def show_balance(message: Message):
+    coins, items = get_user(message.from_user.id)
+    owned = items if items else "пока ничего не куплено"
+    await message.answer(
+        f"💰 Твой баланс: **{coins} 🪙**\n"
+        f"🎟 Твои талончики:\n{owned}",
+        parse_mode="Markdown"
+    )
+
+# Открытие магазина с 3 вариантами
+@dp.message(F.text == "🛒 Магазин")
+async def open_shop(message: Message):
+    coins, _ = get_user(message.from_user.id)
+    shop_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏷 Талончик на наклейку — 50 🪙", callback_data="buy_sticker_50")],
+        [InlineKeyboardButton(text="📝 Талончик на 2 шпаргалки — 100 🪙", callback_data="buy_cheats_100")],
+        [InlineKeyboardButton(text="🎁 Талончик на 2 любые покупки бесплатно — 200 🪙", callback_data="buy_freebies_200")]
+    ])
+    await message.answer(
+        f"🛒 **Школьный магазин**\n"
+        f"У тебя сейчас: **{coins} 🪙**\n\n"
+        f"Выбери, на что потратить монетки:",
+        reply_markup=shop_kb,
+        parse_mode="Markdown"
+    )
+
+# Обработка покупки
+@dp.callback_query(F.data.startswith("buy_"))
+async def buy_item(call: CallbackQuery):
+    _, item_code, price_str = call.data.split("_")
+    price = int(price_str)
+    
+    names = {
+        "sticker": "🏷 Талончик на наклейку",
+        "cheats": "📝 Талончик на 2 шпаргалки",
+        "freebies": "🎁 Талончик на 2 любые покупки бесплатно"
+    }
+    item_name = names[item_code]
+    
+    coins, items = get_user(call.from_user.id)
+    if coins < price:
+        await call.answer(f"❌ Не хватает монет! Нужно {price} 🪙, а у тебя {coins} 🪙.", show_alert=True)
+        return
+        
+    new_coins = coins - price
+    new_items = f"{items}\n• {item_name}".strip()
+    
+    cursor.execute("UPDATE users SET coins = ?, items = ? WHERE user_id = ?", (new_coins, new_items, call.from_user.id))
+    conn.commit()
+    
+    await call.message.edit_text(
+        f"✅ **Покупка совершена!**\n\n"
+        f"Выдано: **{item_name}**\n"
+        f"Игрок: @{call.from_user.username or call.from_user.first_name}\n"
+        f"Остаток на балансе: **{new_coins} 🪙**\n\n"
+        f"_(Покажи это сообщение, чтобы активировать талончик)_",
+        parse_mode="Markdown"
+    )
+
+async def main():
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
